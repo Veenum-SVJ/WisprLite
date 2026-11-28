@@ -52,7 +52,7 @@ class HistoryMigrationTest {
             repo.save(snippet)
             assertEquals(listOf(snippet), repo.all())
         }
-        HistoryDatabase(context, name).use { assertEquals(2, it.readableDatabase.version) }
+        HistoryDatabase(context, name).use { assertEquals(3, it.readableDatabase.version) }
     }
 
     @Test fun failedMigrationRollsBackAddedColumnAndVersion() {

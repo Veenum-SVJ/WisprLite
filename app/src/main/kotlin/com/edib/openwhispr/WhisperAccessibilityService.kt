@@ -1073,24 +1073,39 @@ class WhisperAccessibilityService : AccessibilityService() {
 
     private fun transcribeApi(pcm: ByteArray, job: Long) {
         val wav = WavWriter.encode(pcm)
-        val selection = try { ProviderProfiles(this).speechSelection() } catch (_: Exception) {
-            reset("Check your selected speech provider in Settings"); return
-        }
-        val apiKey = selection.key
-        if (apiKey.isBlank()) { reset("Add your transcription API key in Settings"); return }
-
         playRecordingStoppedTone()
-        val config = selection.config.copy(recognitionHint = DictationLanguage.fromSaved(prefs().getString("language_profile", null)).recognitionHint)
-        transcriptionCall = TranscriberClient.transcribe(wav, apiKey, Dictionary.load(prefs()), TranscriptionLanguages.saved(prefs()), config) { result ->
-            if (!session.isCurrent(job)) return@transcribe
-            if (result.text != null && result.text.isNotBlank()) {
-                handleTranscriptionResult(result.text, job)
-            } else {
-                handler.post {
-                    if (!session.isCurrent(job)) return@post
-                    toast(getString(R.string.transcription_error, result.error ?: getString(R.string.empty_transcript)))
-                    goIdle()
+        val pending = try {
+            PendingDictationRepository(this).use { repository ->
+                repository.enqueue(wav, PendingDictationRepository.Metadata(
+                    speakingMillis = speakingMillis,
+                    cleanupRequested = prefs().getBoolean("use_post_processing", false),
+                    languageProfile = prefs().getString("language_profile", null) ?: DictationLanguage.ENGLISH.name,
+                    tone = recordingTone,
+                ))
+            }
+        } catch (_: Exception) {
+            reset("Couldn’t protect this recording for transcription. Check available storage and try again.")
+            return
+        }
+        // A delayed recovery job is registered before the first request so process
+        // death during the request cannot strand the private recording.
+        PendingDictationWorker.schedule(this, pending.id, automatic = true, initialDelaySeconds = 15)
+        thread {
+            val outcome = PendingDictationCoordinator(this).retry(pending.id, PendingDictationCoordinator.Trigger.IMMEDIATE)
+            handler.post {
+                when (outcome) {
+                    is PendingDictationCoordinator.Outcome.Success -> {
+                        if (session.isCurrent(job)) injectText(outcome.text)
+                        else PendingDictationDelivery.deliver(this, pending.id, outcome.text)
+                    }
+                    is PendingDictationCoordinator.Outcome.Failed -> {
+                        toast("Recording saved on Home · ${outcome.failure.userMessage}")
+                    }
+                    PendingDictationCoordinator.Outcome.AlreadyClaimedOrDeleted -> {
+                        toast("Recording saved on Home and queued for transcription")
+                    }
                 }
+                if (session.isCurrent(job)) goIdle()
             }
         }
     }

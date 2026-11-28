@@ -142,9 +142,9 @@ class SettingsExtras(private val activity: MainActivity, savedState: Bundle? = n
             } }.apply { tag = "settings-reset-prompt" })
         }
         val privacy = column().apply {
-            addView(note("Text history, dictionary, snippets and usage statistics are stored on this phone. Local speech recognition processes audio on-device. Cloud recognition sends recorded audio to your selected speech provider. Optional AI Cleanup sends transcript text, selected tone and custom refinements to your cleanup provider, including when speech recognition is local. App assignments and installed app lists are never sent."))
+            addView(note("Text history, dictionary, snippets and usage statistics are stored on this phone. Local speech recognition processes audio on-device. Cloud recognition sends recorded audio to your selected speech provider. If a cloud request fails, its audio stays privately on this phone for retry and is deleted after success, when you delete it, or after 7 days. Optional AI Cleanup sends transcript text, selected tone and custom refinements to your cleanup provider, including when speech recognition is local. App assignments and installed app lists are never sent."))
             val audioLabel = note("")
-            fun audioSummary() { val days = prefs.getInt("audio_retention_days", 0); audioLabel.text = if (days == 0) "Audio saving is off (default). Recordings are discarded after recognition." else "Audio is saved locally for $days days." }
+            fun audioSummary() { val days = prefs.getInt("audio_retention_days", 0); audioLabel.text = if (days == 0) "Audio saving is off (default). Successful recordings are discarded after recognition. Failed cloud recordings are kept only for retry, for up to 7 days." else "Recognized audio is saved locally for $days days. Failed cloud recordings remain available for retry for up to 7 days." }
             audioSummary(); addView(audioLabel)
             addView(row("Keep audio · Choose retention") {
                 choose("Audio retention", listOf("Off — discard audio", "1 day", "7 days", "30 days"), listOf(0,1,7,30), "audio_retention_days", 0) { RetentionWorker.runSoon(activity); audioSummary(); refreshStorage() }

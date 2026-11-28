@@ -78,6 +78,7 @@ class WisprNavigation(private val activity: MainActivity, private val settings: 
         return frame
     }
     fun refresh() { if (destination == "Home") home?.refresh() else show(destination) }
+    fun openHome() { show("Home") }
     fun openSettings() { show("Settings") }
     fun saveState(state: android.os.Bundle) {
         state.putString("destination", destination)

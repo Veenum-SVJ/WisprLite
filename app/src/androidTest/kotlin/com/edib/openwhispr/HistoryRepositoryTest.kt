@@ -87,7 +87,7 @@ class HistoryRepositoryTest {
         repo = HistoryRepository(context, name)
         assertEquals(record, repo.listBefore().single())
         assertEquals(1L, repo.totals().recordings)
-        HistoryDatabase(context, name).use { assertEquals(2, it.readableDatabase.version) }
+        HistoryDatabase(context, name).use { assertEquals(3, it.readableDatabase.version) }
     }
 
     @Test fun expandedSearchIsLiteralAndPaginationPreservesCounters() {

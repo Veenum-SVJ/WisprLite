@@ -6,30 +6,57 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
 /** Text and counters remain entirely in app-private storage. */
-class HistoryDatabase(context: Context, databaseName: String = "wisprlite.db") : SQLiteOpenHelper(context.applicationContext, databaseName, null, 2) {
+class HistoryDatabase(context: Context, databaseName: String = "wisprlite.db") : SQLiteOpenHelper(context.applicationContext, databaseName, null, 3) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE transcripts (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, original TEXT NOT NULL, cleaned TEXT, speaking_ms INTEGER NOT NULL, mode TEXT NOT NULL, expanded TEXT, snippet_state TEXT)")
         db.execSQL("CREATE INDEX transcript_date ON transcripts(created_at DESC, id DESC)")
         db.execSQL("CREATE TABLE events (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, words INTEGER NOT NULL, speaking_ms INTEGER NOT NULL)")
         db.execSQL("CREATE INDEX event_date ON events(created_at)")
         createSnippets(db)
+        createPending(db)
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion == newVersion || oldVersion == 1 && newVersion == 2) { "Unsupported history schema upgrade" }
+        check(oldVersion in 1..newVersion && newVersion <= 3) { "Unsupported history schema upgrade" }
         if (oldVersion == newVersion) return
         // SQLiteOpenHelper already wraps upgrades in a transaction. The nested transaction
         // also preserves atomicity when the migration is invoked directly.
         db.beginTransaction()
         try {
-            db.execSQL("ALTER TABLE transcripts ADD COLUMN expanded TEXT")
-            db.execSQL("ALTER TABLE transcripts ADD COLUMN snippet_state TEXT")
-            createSnippets(db)
+            if (oldVersion < 2) {
+                db.execSQL("ALTER TABLE transcripts ADD COLUMN expanded TEXT")
+                db.execSQL("ALTER TABLE transcripts ADD COLUMN snippet_state TEXT")
+                createSnippets(db)
+            }
+            if (oldVersion < 3) createPending(db)
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
     }
 
     private fun createSnippets(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE snippets (id TEXT PRIMARY KEY NOT NULL, trigger TEXT NOT NULL, replacement TEXT NOT NULL, enabled INTEGER NOT NULL, normalized_trigger TEXT NOT NULL UNIQUE)")
+    }
+
+    private fun createPending(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS pending_dictations (id TEXT PRIMARY KEY NOT NULL, created_at INTEGER NOT NULL, speaking_ms INTEGER NOT NULL, audio_name TEXT NOT NULL UNIQUE, cleanup_requested INTEGER NOT NULL, language_profile TEXT NOT NULL, tone TEXT NOT NULL, state TEXT NOT NULL, failure_category TEXT, failure_message TEXT, attempts INTEGER NOT NULL, last_attempt_at INTEGER NOT NULL, claim_token TEXT, claim_expires_at INTEGER NOT NULL)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS pending_date ON pending_dictations(created_at DESC, id DESC)")
+    }
+
+    companion object {
+        internal fun insertSuccessful(db: SQLiteDatabase, record: DictationRecord) {
+            val existing = db.rawQuery("SELECT 1 FROM transcripts WHERE id=?", arrayOf(record.id)).use { it.moveToFirst() }
+            if (existing) return
+            val event = ContentValues().apply {
+                put("id", record.id); put("created_at", record.createdAt)
+                put("words", InsightCalculator.wordCount(record.original)); put("speaking_ms", record.speakingMillis)
+            }
+            if (db.insertWithOnConflict("events", null, event, SQLiteDatabase.CONFLICT_IGNORE) != -1L) {
+                db.insertOrThrow("transcripts", null, ContentValues().apply {
+                    put("id", record.id); put("created_at", record.createdAt); put("original", record.original)
+                    put("cleaned", record.cleaned); put("speaking_ms", record.speakingMillis); put("mode", record.mode)
+                    put("expanded", record.expanded); put("snippet_state", record.snippetState)
+                })
+            }
+        }
     }
 }
 
@@ -49,20 +76,7 @@ class HistoryRepository(context: Context, databaseName: String = "wisprlite.db")
         val db = helper.writableDatabase
         db.beginTransaction()
         try {
-            val existing = db.rawQuery("SELECT 1 FROM transcripts WHERE id=?", arrayOf(record.id)).use { it.moveToFirst() }
-            if (existing) { db.setTransactionSuccessful(); return }
-            val event = ContentValues().apply {
-                put("id", record.id); put("created_at", record.createdAt)
-                put("words", InsightCalculator.wordCount(record.original)); put("speaking_ms", record.speakingMillis)
-            }
-            if (db.insertWithOnConflict("events", null, event, SQLiteDatabase.CONFLICT_IGNORE) != -1L) {
-                db.insertOrThrow("transcripts", null, ContentValues().apply {
-                    put("id", record.id); put("created_at", record.createdAt); put("original", record.original)
-                    put("cleaned", record.cleaned); put("speaking_ms", record.speakingMillis); put("mode", record.mode)
-                    put("expanded", record.expanded)
-                    put("snippet_state", record.snippetState)
-                })
-            }
+            HistoryDatabase.insertSuccessful(db, record)
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
     }

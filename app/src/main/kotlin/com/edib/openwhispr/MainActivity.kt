@@ -497,6 +497,7 @@ class MainActivity : AppCompatActivity() {
             detach(bubbleSizePanel), detach(backupGroup), interfaceControls, detach(aboutGroup))
         navigation = WisprNavigation(this, allSettings, savedInstanceState) { extras.handleBack() }
         setContentView(navigation!!.build())
+        handleDestination(intent)
 
         if (!hasPerm(Manifest.permission.RECORD_AUDIO)) {
             ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 1)
@@ -508,6 +509,18 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() { super.onStart(); prefs().registerOnSharedPreferenceChangeListener(cleanupPreferenceListener) }
     override fun onStop() { prefs().unregisterOnSharedPreferenceChangeListener(cleanupPreferenceListener); super.onStop() }
     override fun onResume() { super.onResume(); refresh(); navigation?.refresh() }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleDestination(intent)
+    }
+
+    private fun handleDestination(intent: Intent?) {
+        if (intent?.getStringExtra(EXTRA_DESTINATION) == "Home") {
+            navigation?.openHome()
+            intent.removeExtra(EXTRA_DESTINATION)
+        }
+    }
     override fun onDestroy() {
         backupPassphrase = null
         pendingExport = null
@@ -1614,6 +1627,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
+        const val EXTRA_DESTINATION = "openwisper_destination"
         private const val LP_MATCH = LinearLayout.LayoutParams.MATCH_PARENT
         private const val LP_WRAP = LinearLayout.LayoutParams.WRAP_CONTENT
         private const val DOT_GREEN = 0xFF34C759.toInt()

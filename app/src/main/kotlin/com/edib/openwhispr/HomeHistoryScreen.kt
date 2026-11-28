@@ -31,6 +31,9 @@ internal class HomeHistoryScreen(private val activity: AppCompatActivity, privat
     private var lastDay: LocalDate? = null
     private var group: LinearLayout? = null
     private var updateControls: () -> Unit = {}
+    private val pendingListener: () -> Unit = {
+        activity.runOnUiThread { if (!closed && !activity.isDestroyed) refresh() }
+    }
     private fun dp(n: Int) = ModernUi.dp(activity, n)
     private fun button(label: String, action: () -> Unit) = screenButton(activity, label, action)
     private fun text(value: String) = ModernUi.label(activity, value, 14f, muted = true).apply { setPadding(0, dp(18), 0, dp(18)) }
@@ -45,6 +48,7 @@ internal class HomeHistoryScreen(private val activity: AppCompatActivity, privat
         }
     }
     fun build(): View {
+        PendingDictationChanges.add(pendingListener)
         root.addView(LinearLayout(activity).apply {
             setPadding(0, 0, 0, dp(8))
             val mode = button("") { }
@@ -106,13 +110,74 @@ internal class HomeHistoryScreen(private val activity: AppCompatActivity, privat
     fun refresh() {
         updateControls()
         generation++; pending?.cancel(false); cursor = null; lastDay = null; group = null
-        content.removeAllViews(); page()
+        content.removeAllViews()
+        if (state.getString("search", "").orEmpty().isBlank()) pendingPage() else page()
     }
-    private fun page() {
+    private fun pendingPage() {
+        val token = generation
+        worker.execute {
+            val result = runCatching { PendingDictationRepository(activity, databaseName).use { it.list() } }
+            activity.runOnUiThread {
+                if (closed || activity.isDestroyed || token != generation) return@runOnUiThread
+                val records = result.getOrDefault(emptyList())
+                records.forEach { content.addView(pendingCard(it)) }
+                page(records.isNotEmpty())
+            }
+        }
+    }
+
+    private fun pendingCard(record: PendingDictation): View {
+        fun action(description: String, iconResource: Int, action: () -> Unit) =
+            com.google.android.material.button.MaterialButton(activity).apply {
+                contentDescription = description
+                icon = androidx.core.content.ContextCompat.getDrawable(activity, iconResource)
+                iconTint = android.content.res.ColorStateList.valueOf(ModernUi.color(activity, R.color.ink_muted))
+                iconSize = dp(16); iconPadding = 0; minWidth = 0
+                backgroundTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.TRANSPARENT)
+                cornerRadius = dp(24); elevation = 0f; stateListAnimator = null
+                setPadding(dp(12), 0, dp(12), 0); setOnClickListener { action() }
+            }
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL; tag = "pending-dictation-${record.id}"
+            setPadding(dp(14), dp(12), dp(14), dp(12)); background = ModernUi.surface(activity)
+        }
+        val header = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
+        val labels = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(ModernUi.label(activity, if (record.state == PendingState.RETRYING) "Retrying…" else "Not transcribed", 15f, strong = true))
+            val duration = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(Date(record.createdAt)) +
+                " · " + String.format(java.util.Locale.getDefault(), "%.1f sec", record.speakingMillis / 1000.0)
+            addView(ModernUi.label(activity, duration, 12f, muted = true))
+        }
+        header.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
+        val retry = action("Retry transcription", R.drawable.ic_ui_retry) {
+            PendingDictationWorker.schedule(activity, record.id, automatic = false)
+            Toast.makeText(activity, "Retry queued", Toast.LENGTH_SHORT).show()
+            refresh()
+        }
+        retry.isEnabled = PendingDictationPolicy.canClaim(record.state, record.claimExpiresAt, System.currentTimeMillis())
+        retry.alpha = if (retry.isEnabled) 1f else .38f
+        header.addView(retry, LinearLayout.LayoutParams(dp(48), dp(48)))
+        header.addView(action("Delete failed recording", R.drawable.ic_ui_delete) {
+            AlertDialog.Builder(activity).setTitle("Delete this failed recording?")
+                .setMessage("Its temporary audio will be permanently removed.")
+                .setPositiveButton("Delete") { _, _ ->
+                    PendingDictationWorker.cancel(activity, record.id)
+                    worker.execute { PendingDictationRepository(activity, databaseName).use { it.delete(record.id) } }
+                }.setNegativeButton("Cancel", null).show()
+        }, LinearLayout.LayoutParams(dp(48), dp(48)))
+        card.addView(header)
+        card.addView(ModernUi.label(activity, record.failureMessage ?: "Waiting for a usable network connection", 13f, muted = true).apply {
+            setPadding(0, dp(6), 0, 0)
+        })
+        card.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
+        return card
+    }
+    private fun page(hasPendingCards: Boolean = false) {
         val search = state.getString("search", "").orEmpty()
         val pageCursor = cursor
         query({ it.listBefore(pageCursor, search = search) }) { records ->
-            if (records.isEmpty() && pageCursor == null) content.addView(text(if (search.isBlank())
+            if (records.isEmpty() && pageCursor == null && !hasPendingCards) content.addView(text(if (search.isBlank())
                 "No transcripts yet. Dictate with the floating microphone in another app. Your successful dictations appear here."
                 else "No matching transcripts. Clear search to see all history."))
             for (record in records) {
@@ -256,5 +321,8 @@ internal class HomeHistoryScreen(private val activity: AppCompatActivity, privat
         Toast.makeText(activity, "Copied", Toast.LENGTH_SHORT).show()
     }
 
-    override fun close() { closed = true; generation++; pending?.cancel(true); worker.shutdownNow() }
+    override fun close() {
+        PendingDictationChanges.remove(pendingListener)
+        closed = true; generation++; pending?.cancel(true); worker.shutdownNow()
+    }
 }

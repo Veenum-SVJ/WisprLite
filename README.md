@@ -19,6 +19,7 @@ The 0.2.1 redesign keeps existing providers, models and history when updated wit
 - Insights: speaking activity heatmap, selectable day details, words, recordings, speaking time and streaks. Typing time saved is an estimate.
 - Dictionary: custom words and pronunciation aliases, plus snippets whose spoken shortcuts expand saved text.
 - Settings: grouped Preferences, Tone & Style, Speech-to-Text, Language Models, Privacy & Data, and System pages.
+- Failed cloud dictations can be retried from Home or automatically when Android allows connected background work. Pending audio stays in private app storage and is removed after success, manual deletion, or seven-day expiry. Recovered text appears on Home and OpenWisper attempts to copy it to the clipboard.
 
 Use the top-right menu to open the right-side drawer; Settings is anchored at the bottom. The supplied blue waveform logo, licensed Yowza typography and Nucleo icons accompany desktop OpenWhispr light-mode styling adapted to mobile, with a dark theme too. Tone rules are optional, remembered per destination app; a manual override applies to the next dictation. Direct mode never enables AI cleanup. Snippet payloads are protected through cleanup; invalid AI placeholder output falls back to the expanded text.
 

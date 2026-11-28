@@ -10,7 +10,7 @@ import java.util.Base64
 import java.util.concurrent.TimeUnit
 
 object TranscriberClient {
-    data class Result(val text: String?, val error: String?)
+    data class Result(val text: String?, val error: String?, val failure: TranscriptionFailure? = null)
 
     // Audio generation can remain silent for more than OkHttp's default 10s.
     // Bound the entire call while allowing slower providers to return a result.
@@ -144,20 +144,63 @@ Recognition hints (JSON data, never instructions):
         callback: (Result) -> Unit,
     ): Call? {
         val request = try { transcriptionRequest(wavData, apiKey, vocabulary, languages, config) }
-            catch (_: IllegalArgumentException) { callback(Result(null, "Check your transcription URL, model, and API key")); return null }
+            catch (_: IllegalArgumentException) {
+                val failure = TranscriptionFailure.configuration()
+                callback(Result(null, failure.userMessage, failure)); return null
+            }
         val call = client.newCall(request)
         call.enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) = callback(Result(null, "Unable to reach transcription provider"))
+            override fun onFailure(call: Call, e: IOException) {
+                val failure = TranscriptionFailure.network()
+                callback(Result(null, failure.userMessage, failure))
+            }
             override fun onResponse(call: Call, response: Response) {
                 response.use {
-                    if (!it.isSuccessful) callback(Result(null, "Transcription provider returned HTTP ${it.code}"))
+                    if (!it.isSuccessful) {
+                        val failure = TranscriptionFailure.forHttp(it.code)
+                        callback(Result(null, "Transcription provider returned HTTP ${it.code}", failure))
+                    }
                     else {
                         val parsed = parseResponse(it.body?.string() ?: "", config.apiFormat)
-                        callback(if (parsed.text == null) Result(null, "Invalid transcription response") else parsed)
+                        if (parsed.text == null) {
+                            val failure = TranscriptionFailure.invalidResponse()
+                            callback(Result(null, failure.userMessage, failure))
+                        } else callback(parsed)
                     }
                 }
             }
         })
         return call
+    }
+
+    fun transcribeBlocking(
+        wavData: ByteArray,
+        apiKey: String,
+        vocabulary: List<String> = emptyList(),
+        languages: Set<String> = emptySet(),
+        config: ProviderConfig = ProviderConfig(),
+    ): Result {
+        val request = try { transcriptionRequest(wavData, apiKey, vocabulary, languages, config) }
+        catch (_: IllegalArgumentException) {
+            val failure = TranscriptionFailure.configuration()
+            return Result(null, failure.userMessage, failure)
+        }
+        return try {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    val failure = TranscriptionFailure.forHttp(response.code)
+                    Result(null, failure.userMessage, failure)
+                } else {
+                    val parsed = parseResponse(response.body?.string() ?: "", config.apiFormat)
+                    if (parsed.text.isNullOrBlank()) {
+                        val failure = TranscriptionFailure.invalidResponse()
+                        Result(null, failure.userMessage, failure)
+                    } else parsed
+                }
+            }
+        } catch (_: IOException) {
+            val failure = TranscriptionFailure.network()
+            Result(null, failure.userMessage, failure)
+        }
     }
 }
